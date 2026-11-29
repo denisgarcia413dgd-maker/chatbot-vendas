@@ -1,23 +1,40 @@
 import re
 import json
 import os
+import collections
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, HttpUrl
 from motor.motor_asyncio import AsyncIOMotorClient
 import requests
 from bs4 import BeautifulSoup
+from anthropic import Anthropic
 from medico import chamar_medico_claude
 
-# --- BANCO ---
+# --- BANCO E CONFIGURAÇÕES ---
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb://localhost:27017")
+ML_ACCESS_TOKEN = os.environ.get("ML_ACCESS_TOKEN", "")
+ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+
 client = AsyncIOMotorClient(MONGO_URI)
 db = client["robo_dropshipping"]
+cliente_ia = Anthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
 
 api_router = APIRouter()
 router = api_router
 
-# --- MODELOS WEBHOOK ---
+LOGS_MEMORIA = collections.deque(maxlen=100)
+BOT_RODANDO = False
+
+def add_log(msg: str, level: str = "info"):
+    LOGS_MEMORIA.appendleft({
+        "message": msg,
+        "level": level,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    })
+    print(msg)
+
+# --- MODELOS ---
 class DeliveryAddress(BaseModel):
     street: str
     number: str
@@ -35,31 +52,46 @@ class OrderWebhookInput(BaseModel):
     quantity: int
     shipping_address: DeliveryAddress
 
-# --- MODELO QUE FALTAVA ---
 class ProdutoMonitorado(BaseModel):
     id_anuncio_meu: str
     link_fornecedor: HttpUrl
     preco_custo_atual: float
     markup: float = 1.6
 
-# --- FUNCAO 1: EXTRAIR PRECO ---
+# --- FUNÇÃO 1: EXTRAIR PREÇO DO FORNECEDOR ---
 def extrair_preco_atual_fornecedor(url: str) -> float:
+    # Tenta primeiro pela API oficial se for link MLB (muito mais rápido e sem bloqueio)
+    padrao_mlb = re.search(r"MLB-?(\d+)", url, re.IGNORECASE)
+    if padrao_mlb:
+        id_mlb = f"MLB{padrao_mlb.group(1)}"
+        try:
+            r = requests.get(f"https://mercadolibre.com{id_mlb}", timeout=8)
+            if r.status_code == 200:
+                dados_api = r.json()
+                if dados_api.get("status") != "active":
+                    raise ValueError("Anúncio pausado no fornecedor (API).")
+                return float(dados_api.get("price", 0))
+        except ValueError:
+            raise
+        except Exception:
+            pass
+
+    # Fallback: Scraping HTML
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9"
     }
     try:
         resposta = requests.get(url, headers=headers, timeout=10)
         if resposta.status_code == 404:
-            raise ValueError("Link do fornecedor nao existe mais - 404")
+            raise ValueError("Link do fornecedor não existe mais - 404")
 
         soup = BeautifulSoup(resposta.text, 'html.parser')
         texto_pagina = soup.get_text().lower()
 
-        # CORRIGIDO: sem walrus, sem re.compile quebrado
         botao_comprar = soup.find('button', class_=re.compile(r'.*ui-pdp-actions__button.*'))
-        if "anuncio pausado" in texto_pagina or ("ultimo disponivel" not in texto_pagina and not botao_comprar):
-            raise ValueError("Estoque zerado ou anuncio pausado no fornecedor.")
+        if "anuncio pausado" in texto_pagina or "anúncio pausado" in texto_pagina or ("ultimo disponivel" not in texto_pagina and not botao_comprar):
+            raise ValueError("Estoque zerado ou anúncio pausado no fornecedor.")
 
         meta_price = soup.find('meta', {'property': 'item-price'}) or soup.find('meta', {'itemprop': 'price'})
         if meta_price and meta_price.get('content'):
@@ -75,25 +107,41 @@ def extrair_preco_atual_fornecedor(url: str) -> float:
             elif dados.get('offers', {}).get('price'):
                 return float(dados['offers']['price'])
 
-        raise ValueError("Preco nao localizado na pagina do Mercado Livre.")
+        raise ValueError("Preço não localizado na página do fornecedor.")
     except Exception as e:
         raise RuntimeError(str(e))
 
-def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: bool = False):
-    if pausar:
-        print(f"\n[API MARKETPLACE] Bloqueando anuncio {id_anuncio} imediatamente.")
-    else:
-        print(f"\n[API MARKETPLACE] Atualizando anuncio {id_anuncio}. Novo preco: R$ {novo_preco}")
+# --- ATUALIZAÇÃO REAL NA API DO MERCADO LIVRE ---
+def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: bool = False) -> bool:
+    if not ML_ACCESS_TOKEN or ML_ACCESS_TOKEN == "SEU_ACCESS_TOKEN_REAL_AQUI":
+        add_log(f"⚠️ [SIMULAÇÃO] Token ML não configurado no Render. Ação em {id_anuncio}: {'PAUSAR' if pausar else f'R$ {novo_preco}'}", "warning")
+        return False
 
-# --- FUNCAO 2: VERIFICAR CENARIO ---
+    url_api = f"https://mercadolibre.com{id_anuncio}"
+    headers = {"Authorization": f"Bearer {ML_ACCESS_TOKEN}", "Content-Type": "application/json"}
+    payload = {"status": "paused"} if pausar else {"price": novo_preco, "status": "active"}
+
+    try:
+        res = requests.put(url_api, json=payload, headers=headers, timeout=10)
+        if res.status_code == 200:
+            acao = "PAUSADO por segurança" if pausar else f"atualizado para R$ {novo_preco}"
+            add_log(f"✅ [ML API] Anúncio {id_anuncio} {acao}.")
+            return True
+        else:
+            add_log(f"❌ [ML API] Falha ao atualizar {id_anuncio}: {res.text}", "error")
+            return False
+    except Exception as e:
+        add_log(f"❌ [ML API] Erro de conexão em {id_anuncio}: {e}", "error")
+        return False
+
+# --- FUNÇÃO 2: VERIFICAR CENÁRIO INDIVIDUAL ---
 @api_router.post("/vendas/verificar-cenario")
 async def verificar_e_vender(produto: ProdutoMonitorado):
-    print(f"\n[Robo] Iniciando varredura no Mercado Livre...")
+    add_log(f"🔍 Varrendo fornecedor do anúncio {produto.id_anuncio_meu}...")
     try:
         preco_real_fornecedor = extrair_preco_atual_fornecedor(str(produto.link_fornecedor))
     except Exception as erro_cenario:
-        print(f"[Robo] Mudanca critica: {erro_cenario}")
-        # Chama o medico sem expor dados
+        add_log(f"🚨 Mudança crítica em {produto.id_anuncio_meu}: {erro_cenario}", "error")
         diagnostico = chamar_medico_claude(
             tipo_erro="Falha cenario fornecedor",
             detalhe_erro=str(erro_cenario),
@@ -105,84 +153,73 @@ async def verificar_e_vender(produto: ProdutoMonitorado):
             "detail": f"DIAGNOSTICO CENARIO: {diagnostico}"
         })
         atualizar_anuncio_na_plataforma(produto.id_anuncio_meu, 0, pausar=True)
-        return {"status": "analisado_e_pausado", "motivo": f"Inconsistencia no fornecedor: {erro_cenario}. Anuncio pausado."}
-
-    print(f"-> Custo banco: R$ {produto.preco_custo_atual}")
-    print(f"-> Preco real ML agora: R$ {preco_real_fornecedor}")
+        await db.products.update_one(
+            {"remote_id": produto.id_anuncio_meu},
+            {"$set": {"status": "paused", "ultima_verificacao": datetime.now(timezone.utc)}}
+        )
+        return {"status": "analisado_e_pausado", "motivo": f"Inconsistência no fornecedor: {erro_cenario}. Anúncio pausado."}
 
     if preco_real_fornecedor > produto.preco_custo_atual:
         novo_preco_venda = round(preco_real_fornecedor * produto.markup, 2)
         if preco_real_fornecedor > (produto.preco_custo_atual * 1.30):
             atualizar_anuncio_na_plataforma(produto.id_anuncio_meu, novo_preco_venda, pausar=True)
-            return {"status": "analisado_e_pausado", "motivo": "Aumento >30%. Pausado para revisao.", "preco_fornecedor_detectado": preco_real_fornecedor}
+            await db.products.update_one({"remote_id": produto.id_anuncio_meu}, {"$set": {"status": "paused"}})
+            return {"status": "analisado_e_pausado", "motivo": "Aumento >30%. Pausado para revisão.", "preco_fornecedor_detectado": preco_real_fornecedor}
+
         atualizar_anuncio_na_plataforma(produto.id_anuncio_meu, novo_preco_venda, pausar=False)
-        return {"status": "cenario_atualizado", "acao": "Preco reajustado.", "novo_preco_venda": novo_preco_venda}
+        await db.products.update_one(
+            {"remote_id": produto.id_anuncio_meu},
+            {"$set": {"preco_custo": preco_real_fornecedor, "preco_venda": novo_preco_venda, "status": "active"}}
+        )
+        return {"status": "cenario_atualizado", "acao": "Preço reajustado.", "novo_preco_venda": novo_preco_venda}
     else:
         preco_venda_normal = round(produto.preco_custo_atual * produto.markup, 2)
         atualizar_anuncio_na_plataforma(produto.id_anuncio_meu, preco_venda_normal, pausar=False)
+        await db.products.update_one(
+            {"remote_id": produto.id_anuncio_meu},
+            {"$set": {"preco_venda": preco_venda_normal, "status": "active", "ultima_verificacao": datetime.now(timezone.utc)}},
+            upsert=True
+        )
         return {"status": "autorizado_para_venda", "preco_venda_ativo": preco_venda_normal, "preco_fornecedor_atual": preco_real_fornecedor}
 
-# --- FUNCAO 3: WEBHOOK VENDA ---
-@api_router.post("/webhook/venda-notificada")
-async def receber_e_processar_venda(notificacao: OrderWebhookInput):
-    if notificacao.status != "paid":
-        return {"status": "ignored", "message": "Apenas pagamento aprovado."}
-    ja_existe = await db.orders.find_one({"id_venda_origem": notificacao.resource_id})
-    if ja_existe:
-        return {"status": "ignored", "message": "Venda ja processada."}
-    produto_vinculado = await db.products.find_one({"id_interno": notificacao.item_id})
-    if not produto_vinculado:
-        produto_vinculado = await db.products.find_one({"remote_id": notificacao.item_id})
-    if not produto_vinculado:
-        diagnostico = chamar_medico_claude(
-            tipo_erro="Produto nao encontrado",
-            detalhe_erro=f"item_id={notificacao.item_id} nao achado",
-            onde_aconteceu="vendas.py - receber_e_processar_venda"
-        )
-        await db.status_checks.insert_one({"client_name": "Medico Claude", "timestamp": datetime.now(timezone.utc), "detail": f"DIAGNOSTICO: {diagnostico}"})
-        raise HTTPException(status_code=404, detail="Produto nao encontrado.")
-    link_fornecedor = produto_vinculado.get("link_fornecedor")
-    ordem = {
-        "id_venda_origem": notificacao.resource_id,
-        "link_compra_fornecedor": link_fornecedor,
-        "quantidade": notificacao.quantity,
-        "dados_cliente_final": notificacao.shipping_address.model_dump(),
-        "status_automacao": "Pendente - Pronto para Envio Automatico",
-        "data_captura": datetime.now(timezone.utc)
-    }
-    await db.orders.insert_one(ordem)
-    await db.status_checks.insert_one({"client_name": "Robo Despachante", "timestamp": datetime.now(timezone.utc), "detail": f"VENDA DETECTADA: Pedido {notificacao.resource_id} pronto para envio."})
-    return {"status": "success", "message": "Fulfillment iniciado.", "order_id": notificacao.resource_id}
-# --- PORTAS PRO APP DO CELULAR ---
-import collections
-LOGS_MEMORIA = collections.deque(maxlen=100)
-
-def add_log(msg: str):
-    LOGS_MEMORIA.appendleft({"message": msg, "level": "info", "created_at": datetime.now(timezone.utc).isoformat()})
-    print(msg)
-
-@api_router.get("/logs")
-async def get_logs():
+# --- PILOTO AUTOMÁTICO: VARRE TODOS OS PRODUTOS DO BANCO SOZINHO ---
+async def sincronizar_tudo():
+    global BOT_RODANDO
+    if BOT_RODANDO:
+        return
+    BOT_RODANDO = True
+    add_log("🤖 [PILOTO AUTOMÁTICO] Iniciando varredura geral de estoque e preços...")
     try:
-        docs = await db.status_checks.find().sort("timestamp", -1).limit(50).to_list(50)
-        logs_db = [{"message": d.get("detail", ""), "level": "info", "created_at": str(d.get("timestamp", ""))} for d in docs]
-        return list(LOGS_MEMORIA) + logs_db
-    except:
-        return list(LOGS_MEMORIA)
+        produtos = await db.products.find({"link_fornecedor": {"$exists": True}}).to_list(200)
+        if not produtos:
+            add_log("ℹ️ Nenhum produto vinculado no banco para varredura automática.")
+            return
 
-@api_router.get("/stats")
-async def get_stats():
-    try:
-        total = await db.orders.count_documents({})
-        return {"total_vendas": total, "lucro_total": 0, "anuncios_ativos": 0}
-    except:
-        return {"total_vendas": 0, "lucro_total": 0, "anuncios_ativos": 0}
+        for prod in produtos:
+            try:
+                item = ProdutoMonitorado(
+                    id_anuncio_meu=prod.get("remote_id") or prod.get("id_interno"),
+                    link_fornecedor=prod["link_fornecedor"],
+                    preco_custo_atual=float(prod.get("preco_custo", 0)),
+                    markup=float(prod.get("markup", 1.6))
+                )
+                await verificar_e_vender(item)
+            except Exception as e:
+                add_log(f"⚠️ Erro ao auditar produto {prod.get('remote_id')}: {e}", "error")
+        add_log(f"✅ [PILOTO AUTOMÁTICO] Varredura concluída ({len(produtos)} itens verificados).")
+    finally:
+        BOT_RODANDO = False
 
-@api_router.post("/bot/cycle")
-async def bot_cycle():
-    add_log("Robo: ciclo iniciado pelo app")
-    return {"status": "ok", "message": "Ciclo executado"}
+# --- PROCESSADOR DE EVENTOS EXTERNOS (ML, SHOPEE, WHATSAPP/OLX/MARKETPLACE) ---
+async def processar_evento_externo(plataforma: str, dados: dict):
+    plat = plataforma.lower()
+    add_log(f"⚡ Processando evento autônomo de: {plat.upper()}")
 
-@api_router.get("/bot/status")
-async def bot_status():
-    return {"active": True, "running": False}
+    # 1. MERCADO LIVRE (Perguntas de clientes ou notificações de venda)
+    if plat in ["mercadolivre", "ml"]:
+        topico = dados.get("topic", "")
+        resource = dados.get("resource", "")
+        if topico == "questions" and ML_ACCESS_TOKEN and cliente_ia:
+            id_pergunta = resource.split("/")[-1]
+            headers = {"Authorization": f"Bearer {ML_ACCESS_TOKEN}"}
+
