@@ -116,6 +116,34 @@ def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: 
     if not ML_ACCESS_TOKEN or ML_ACCESS_TOKEN == "SEU_ACCESS_TOKEN_REAL_AQUI":
         add_log(f"⚠️ [SIMULAÇÃO] Token ML não configurado no Render. Ação em {id_anuncio}: {'PAUSAR' if pausar else f'R$ {novo_preco}'}", "warning")
         return False
+def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: bool = False, saldo_fornecedor: int = 5) -> bool:
+    if not ML_ACCESS_TOKEN or ML_ACCESS_TOKEN == "SEU_ACCESS_TOKEN_REAL_AQUI":
+        add_log(f"⚠️ [SIMULAÇÃO ML] Token não configurado. {id_anuncio}: {'PAUSAR' if pausar else f'R$ {novo_preco} | Estoque: {saldo_fornecedor}'}", "warning")
+        return False
+
+    # Deixa sempre uma margem de segurança de 2 unidades a menos que o fornecedor (máx 5)
+    estoque_seguro_meu = max(0, min(5, saldo_fornecedor - 2))
+    if estoque_seguro_meu <= 0:
+        pausar = True
+
+    url_api = f"https://mercadolibre.com{id_anuncio}"
+    headers = {"Authorization": f"Bearer {ML_ACCESS_TOKEN}", "Content-Type": "application/json"}
+    payload = {"status": "paused", "available_quantity": 0} if pausar else {
+        "price": novo_preco,
+        "available_quantity": estoque_seguro_meu,
+        "status": "active"
+    }
+
+    try:
+        res = requests.put(url_api, json=payload, headers=headers, timeout=10)
+        if res.status_code == 200:
+            acao = "PAUSADO (sem saldo seguro)" if pausar else f"atualizado: R$ {novo_preco} ({estoque_seguro_meu} un. seguras)"
+            add_log(f"✅ [ML API] Anúncio {id_anuncio} {acao}.")
+            return True
+        add_log(f"❌ [ML API] Falha ao atualizar {id_anuncio}: {res.text}", "error")
+    except Exception as e:
+        add_log(f"❌ [ML API] Erro de conexão em {id_anuncio}: {e}", "error")
+    return False
 
     url_api = f"https://mercadolibre.com{id_anuncio}"
     headers = {"Authorization": f"Bearer {ML_ACCESS_TOKEN}", "Content-Type": "application/json"}
