@@ -355,4 +355,76 @@ async def verificar_webhook_meta(
         vendas.add_log(f"✅ Webhook oficial da Meta ({plataforma}) verificado com sucesso!")
         return Response(content=hub_challenge, media_type="text/plain")
     return Response(content="Token de verificação inválido", status_code=403)
+ESTOQUE_MINIMO_SEGURO = int(os.environ.get("ESTOQUE_MINIMO_SEGURO", 3))
+
+def consultar_fornecedor_completo(url: str) -> dict:
+    """
+    Consulta preço E saldo disponível real (`available_quantity`) do fornecedor.
+    Bloqueia automaticamente se o saldo for menor que ESTOQUE_MINIMO_SEGURO.
+    """
+    padrao_mlb = re.search(r"MLB-?(\d+)", url, re.IGNORECASE)
+    if padrao_mlb:
+        id_mlb = f"MLB{padrao_mlb.group(1)}"
+        try:
+            r = requests.get(f"https://mercadolibre.com{id_mlb}", timeout=8)
+            if r.status_code == 200:
+                dados_api = r.json()
+                status = dados_api.get("status", "")
+                saldo = int(dados_api.get("available_quantity", 0))
+                preco = float(dados_api.get("price", 0))
+
+                if status != "active":
+                    raise ValueError("Anúncio pausado no fornecedor.")
+                if saldo < ESTOQUE_MINIMO_SEGURO:
+                    raise ValueError(f"Saldo insuficiente no fornecedor ({saldo} un. disponíveis; mínimo exigido: {ESTOQUE_MINIMO_SEGURO}).")
+
+                return {"preco": preco, "saldo": saldo, "status": status}
+        except ValueError:
+            raise
+        except Exception:
+            pass
+
+    # Fallback via HTML caso não seja link padrão MLB
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9"
+    }
+    try:
+        resposta = requests.get(url, headers=headers, timeout=10)
+        if resposta.status_code == 404:
+            raise ValueError("Link do fornecedor não existe mais - 404")
+
+        soup = BeautifulSoup(resposta.text, 'html.parser')
+        texto_pagina = soup.get_text().lower()
+
+        botao_comprar = soup.find('button', class_=re.compile(r'.*ui-pdp-actions__button.*'))
+        if "anuncio pausado" in texto_pagina or "anúncio pausado" in texto_pagina or not botao_comprar:
+            raise ValueError("Estoque zerado ou anúncio pausado no fornecedor.")
+
+        if "último disponível" in texto_pagina or "ultimo disponivel" in texto_pagina:
+            raise ValueError("Apenas 1 unidade no fornecedor (risco de ruptura). Bloqueado por segurança.")
+
+        # Tenta capturar quantidade disponível no texto (ex: "(15 disponíveis)")
+        match_qtd = re.search(r"\((\d+)\s+dispon[ií]ve", texto_pagina)
+        saldo_html = int(match_qtd.group(1)) if match_qtd else ESTOQUE_MINIMO_SEGURO
+        if saldo_html < ESTOQUE_MINIMO_SEGURO:
+            raise ValueError(f"Saldo baixo detectado ({saldo_html} un.). Bloqueado por segurança.")
+
+        meta_price = soup.find('meta', {'property': 'item-price'}) or soup.find('meta', {'itemprop': 'price'})
+        if meta_price and meta_price.get('content'):
+            return {"preco": float(meta_price['content']), "saldo": saldo_html, "status": "active"}
+
+        script_json = soup.find('script', {'type': 'application/ld+json'})
+        if script_json and script_json.string:
+            dados = json.loads(script_json.string)
+            if isinstance(dados, list):
+                for item in dados:
+                    if item.get('@type') == 'Product' or 'offers' in item:
+                        return {"preco": float(item['offers']['price']), "saldo": saldo_html, "status": "active"}
+            elif dados.get('offers', {}).get('price'):
+                return {"preco": float(dados['offers']['price']), "saldo": saldo_html, "status": "active"}
+
+        raise ValueError("Preço não localizado na página do fornecedor.")
+    except Exception as e:
+        raise RuntimeError(str(e))
 
