@@ -273,4 +273,71 @@ def buscar_oferta_afiliado_para_chat(consulta: str) -> str:
     except Exception:
         pass
     return ""
+    # 3. WHATSAPP / OLX / FACEBOOK MARKETPLACE (Atendimento, busca de oferta e fechamento autônomo)
+    elif plat in ["whatsapp", "olx", "marketplace"]:
+        # Extrai número e texto de diferentes formatos (Evolution API, Z-API ou JSON simples)
+        data_ev = dados.get("data", dados)
+        key_ev = data_ev.get("key", {})
+        if key_ev.get("fromMe"):
+            return # Ignora mensagens enviadas pelo próprio robô para não entrar em loop
+
+        telefone_bruto = (
+            key_ev.get("remoteJid")
+            or dados.get("phone")
+            or dados.get("from")
+            or ""
+        )
+        telefone = re.sub(r"\D", "", telefone_bruto)
+
+        msg_obj = data_ev.get("message", {})
+        mensagem_cliente = (
+            msg_obj.get("conversation")
+            or msg_obj.get("extendedTextMessage", {}).get("text")
+            or dados.get("text", {}).get("message")
+            or dados.get("message")
+            or ""
+        )
+
+        if not mensagem_cliente or not telefone:
+            return
+
+        add_log(f"📱 [WHATSAPP] Cliente {telefone}: {mensagem_cliente[:60]}")
+
+        # Busca ofertas reais no Mercado Livre relacionadas ao que o cliente perguntou
+        ofertas_encontradas = buscar_oferta_afiliado_para_chat(mensagem_cliente)
+
+        resposta_vendedor = f"Olá! Vi seu interesse. Encontrei essa oferta incrível com entrega rápida:\n{ofertas_encontradas}"
+        if cliente_ia:
+            try:
+                prompt = f"""Você é um especialista de vendas e atendimento no WhatsApp.
+O cliente mandou a seguinte mensagem (pode ter vindo de um anúncio da OLX, Facebook Marketplace, TikTok ou Instagram):
+"{mensagem_cliente}"
+
+Produtos reais em oferta no Mercado Livre com nosso link de afiliado:
+{ofertas_encontradas if ofertas_encontradas else "Nenhum produto específico pesquisado ainda."}
+
+Regras:
+1. Seja simpático, direto e persuasivo (estilo WhatsApp, mensagens curtas e com emojis moderados).
+2. Se houver um produto relevante acima, recomende-o destacando preço, segurança da compra pelo Mercado Livre e envio rápido, enviando o Link exato.
+3. Se o cliente apenas deu "oi" ou perguntou algo genérico, pergunte o que ele está procurando hoje para enviar as melhores ofertas."""
+
+                resp_ia = cliente_ia.messages.create(
+                    model="claude-3-5-haiku-latest",
+                    max_tokens=350,
+                    messages=[{"role": "user", "content": prompt}]
+                )
+                resposta_vendedor = resp_ia.content.text.strip()
+            except Exception as e:
+                add_log(f"⚠️ Erro na IA do WhatsApp: {e}", "warning")
+
+        await db.leads_chat.insert_one({
+            "origem": plat,
+            "contato": telefone,
+            "mensagem_cliente": mensagem_cliente,
+            "resposta_ia": resposta_vendedor,
+            "timestamp": datetime.now(timezone.utc)
+        })
+
+        # Dispara a resposta automaticamente no WhatsApp do cliente!
+        enviar_mensagem_whatsapp(telefone, resposta_vendedor)
 
