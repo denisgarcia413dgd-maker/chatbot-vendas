@@ -1,4 +1,3 @@
-
 import re
 import json
 import random
@@ -232,3 +231,86 @@ def rotina_auditoria_de_cenario():
             
         preco_real_agora = info_atual_fornecedor["preco"]
         if preco_real_agora > p["preco_custo_original"]:
+# --- ADICIONE AO FINAL DO SEU AI.PY ---
+AFILIADO_TAG = os.environ.get("ML_AFILIADO_TAG", "SEU_CODIGO_DE_AFILIADO") # Ex: matt_tool=123456&matt_word=seu_usuario
+
+def gerar_link_afiliado_ml(url_produto: str) -> str:
+    """Anexa seus parâmetros oficiais de afiliado do Mercado Livre ao link limpo."""
+    url_limpa = url_produto.split("?")[0].split("#")[0]
+    separador = "&" if "?" in url_limpa else "?"
+    return f"{url_limpa}{separador}{AFILIADO_TAG}"
+
+@router.post("/afiliado/caçar-e-criar-campanha")
+async def agente_afiliado_autonomo(termo_ou_link: str, limite: int = 3):
+    """
+    Agente Autônomo de Afiliado:
+    - Se você enviar um LINK do ML: ele extrai os dados, gera seu link de afiliado e cria posts prontos.
+    - Se você enviar um TERMO (ex: 'smartwatch'): ele busca os mais vendidos do ML e monta a campanha sozinho!
+    """
+    produtos_encontrados = []
+
+    # Caso 1: Você enviou um link específico
+    if "mercadolivre.com" in termo_ou_link or "MLB" in termo_ou_link.upper():
+        id_item = extrair_id_item_do_link(termo_ou_link)
+        info = buscar_dados_publicos_api(id_item)
+        if info:
+            produtos_encontrados.append({
+                "id": id_item,
+                "titulo": info["titulo"],
+                "preco": info["preco"],
+                "link_original": termo_ou_link,
+                "foto": info["fotos"][0] if info.get("fotos") else ""
+            })
+    # Caso 2: Você enviou uma palavra-chave e o Agente caça sozinho os campeões de venda!
+    else:
+        url_busca = f"https://mercadolibre.com{termo_ou_link}&sort=sold_quantity_desc&limit={limite}"
+        res = requests.get(url_busca, timeout=10)
+        if res.status_code == 200:
+            for item in res.json().get("results", []):
+                produtos_encontrados.append({
+                    "id": item["id"],
+                    "titulo": item["title"],
+                    "preco": item["price"],
+                    "link_original": item["permalink"],
+                    "foto": item.get("thumbnail", "").replace("-I.jpg", "-O.jpg")
+                })
+
+    if not produtos_encontrados:
+        raise HTTPException(status_code=404, detail="Nenhum produto encontrado para gerar campanha.")
+
+    campanhas_prontas = []
+    for prod in produtos_encontrados:
+        link_comissao = gerar_link_afiliado_ml(prod["link_original"])
+        
+        # IA Claude cria a abordagem de venda para WhatsApp, Grupos, OLX e Marketplace
+        copy_whatsapp = f"🔥 *ACHADO DO DIA NO MERCADO LIVRE!* 🔥\n\n📦 *{prod['titulo']}*\n💰 Por apenas: *R$ {prod['preco']:.2f}*\n\n✅ Compra 100% segura e entrega rápida!\n👇 *Garanta o seu aqui:*\n{link_comissao}"
+        
+        if cliente_ia:
+            try:
+                prompt = f"""Você é um top afiliado do Mercado Livre. Crie uma mensagem curta, urgente e persuasiva para WhatsApp/Grupos de Ofertas e Facebook Marketplace vendendo este produto:
+Produto: {prod['titulo']}
+Preço: R$ {prod['preco']:.2f}
+Link de compra: {link_comissao}
+Use emojis estratégicos, destaque o custo-benefício e inclua o link exatamente como foi passado."""
+                resp = cliente_ia.messages.create(
+                    model="claude-3-5-haiku-latest",
+                    max_tokens=300,
+                    messages=[{"role": "user", "content": prompt}]
+                )
+                copy_whatsapp = resp.content.text.strip()
+            except Exception:
+                pass
+
+        campanhas_prontas.append({
+            "produto": prod["titulo"],
+            "preco": prod["preco"],
+            "foto": prod["foto"],
+            "link_afiliado": link_comissao,
+            "post_pronto_whatsapp_grupos": copy_whatsapp
+        })
+
+    return {
+        "status": "campanhas_geradas",
+        "total": len(campanhas_prontas),
+        "campanhas": campanhas_prontas
+    }
