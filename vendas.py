@@ -340,4 +340,19 @@ Regras:
 
         # Dispara a resposta automaticamente no WhatsApp do cliente!
         enviar_mensagem_whatsapp(telefone, resposta_vendedor)
+from fastapi import FastAPI, Request, BackgroundTasks, Query, Response
+
+# --- VERIFICAÇÃO OBRIGATÓRIA DA API OFICIAL DO WHATSAPP (META) ---
+@app.get("/webhook/{plataforma}")
+async def verificar_webhook_meta(
+    plataforma: str,
+    hub_mode: str = Query(None, alias="hub.mode"),
+    hub_verify_token: str = Query(None, alias="hub.verify_token"),
+    hub_challenge: str = Query(None, alias="hub.challenge")
+):
+    token_esperado = os.environ.get("WHATSAPP_VERIFY_TOKEN", "meu_token_secreto_123")
+    if hub_mode == "subscribe" and hub_verify_token == token_esperado:
+        vendas.add_log(f"✅ Webhook oficial da Meta ({plataforma}) verificado com sucesso!")
+        return Response(content=hub_challenge, media_type="text/plain")
+    return Response(content="Token de verificação inválido", status_code=403)
 
