@@ -1,0 +1,23 @@
+# --- BANCO DE DADOS (MongoDB Atlas) ---
+MONGO_URI=mongodb+srv://seu_usuario:sua_senha@cluster.mongodb.net/?retryWrites=true&w=majority
+
+# --- INTELIGÊNCIA ARTIFICIAL (Gemini Principal + Claude Backup) ---
+GEMINI_API_KEY=AIzaSy...sua_chave_do_google_ai_studio
+ANTHROPIC_API_KEY=sk-ant-...sua_chave_da_anthropic
+
+# --- MERCADO LIVRE (Afiliado & Dropshipping) ---
+ML_AFILIADO_TAG=matt_tool=SEU_NUMERO&matt_word=SEU_USUARIO
+ML_ACCESS_TOKEN=APP_USR-...seu_token_ml
+ESTOQUE_MINIMO_SEGURO=3
+
+# --- WHATSAPP OFICIAL (Meta Cloud API) ---
+WHATSAPP_TOKEN=EAA...seu_token_permanente_meta
+WHATSAPP_PHONE_ID=123456789012345
+WHATSAPP_VERIFY_TOKEN=meu_token_secreto_123
+
+# --- REELS AUTOMÁTICOS (Instagram, Facebook e TikTok) ---
+META_ACCESS_TOKEN=EAA...seu_token_instagram_facebook
+IG_USER_ID=178414...id_conta_profissional_instagram
+FB_PAGE_ID=102938...id_pagina_facebook
+TIKTOK_ACCESS_TOKEN=act...seu_token_tiktok
+RENDER_EXTERNAL_URL=https://onrender.com
