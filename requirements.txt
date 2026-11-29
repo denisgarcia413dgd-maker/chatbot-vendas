@@ -9,4 +9,7 @@ python-multipart==0.0.9
 httpx
 anthropic
 apscheduler
+moviepy==1.0.3
+Pillow
+edge-tts
 
