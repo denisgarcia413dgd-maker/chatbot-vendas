@@ -1,0 +1,6 @@
+// Exemplo para buscar horários ou enviar um agendamento
+fetch('https://onrender.com', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ cliente: 'João', horario: '14:00' })
+});
