@@ -12,4 +12,7 @@ apscheduler
 moviepy==1.0.3
 Pillow
 edge-tts
+moviepy==1.0.3
+Pillow
+edge-tts
 
