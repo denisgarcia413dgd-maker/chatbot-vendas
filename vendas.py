@@ -222,4 +222,55 @@ async def processar_evento_externo(plataforma: str, dados: dict):
         if topico == "questions" and ML_ACCESS_TOKEN and cliente_ia:
             id_pergunta = resource.split("/")[-1]
             headers = {"Authorization": f"Bearer {ML_ACCESS_TOKEN}"}
+# --- ADICIONE NO TOPO DO VENDAS.PY (JUNTO COM AS OUTRAS VARIÁVEIS) ---
+WHATSAPP_API_URL = os.environ.get("WHATSAPP_API_URL", "") # Ex: https://sua-api.com
+WHATSAPP_API_KEY = os.environ.get("WHATSAPP_API_KEY", "") # Token da Evolution API, Z-API ou Meta
+ML_AFILIADO_TAG = os.environ.get("ML_AFILIADO_TAG", "")
+
+def enviar_mensagem_whatsapp(telefone: str, texto: str) -> bool:
+    """Envia a resposta gerada pela IA de volta para o WhatsApp do cliente."""
+    if not WHATSAPP_API_URL or not WHATSAPP_API_KEY:
+        add_log(f"⚠️ [WHATSAPP SIMULAÇÃO] Para {telefone}: {texto[:80]}...", "warning")
+        return False
+
+    headers = {
+        "Content-Type": "application/json",
+        "apikey": WHATSAPP_API_KEY,             # Padrão Evolution API
+        "Client-Token": WHATSAPP_API_KEY,       # Padrão Z-API
+        "Authorization": f"Bearer {WHATSAPP_API_KEY}" # Padrão Meta Cloud API
+    }
+    # Payload compatível com Evolution API e Z-API
+    payload = {
+        "number": telefone,
+        "phone": telefone,
+        "text": texto,
+        "message": texto
+    }
+    try:
+        r = requests.post(WHATSAPP_API_URL, json=payload, headers=headers, timeout=12)
+        if r.status_code in:
+            add_log(f"✅ [WHATSAPP ENVIADO] Resposta entregue para {telefone}")
+            return True
+        add_log(f"❌ [WHATSAPP ERRO] Status {r.status_code}: {r.text[:100]}", "error")
+    except Exception as e:
+        add_log(f"❌ [WHATSAPP FALHA] {e}", "error")
+    return False
+
+def buscar_oferta_afiliado_para_chat(consulta: str) -> str:
+    """Busca o melhor produto no ML para a dúvida do cliente e monta o link de afiliado."""
+    try:
+        url = f"https://mercadolibre.com{consulta}&sort=sold_quantity_desc&limit=2"
+        r = requests.get(url, timeout=8)
+        if r.status_code == 200:
+            resultados = r.json().get("results", [])
+            if resultados:
+                sugestoes = []
+                for item in resultados:
+                    link_limpo = item["permalink"].split("?").split("#")
+                    link_afiliado = f"{link_limpo}?{ML_AFILIADO_TAG}" if ML_AFILIADO_TAG else link_limpo
+                    sugestoes.append(f"- {item['title']} | R$ {item['price']:.2f} | Link: {link_afiliado}")
+                return "\n".join(sugestoes)
+    except Exception:
+        pass
+    return ""
 
