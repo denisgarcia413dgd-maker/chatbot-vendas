@@ -13,5 +13,6 @@ apscheduler
 moviepy==1.0.3
 Pillow
 edge-tts
+git+https://github.com/denisgarcia413dgd-maker/knowledge.-.git
 
 
