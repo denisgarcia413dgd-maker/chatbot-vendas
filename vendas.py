@@ -455,4 +455,8 @@ def consultar_fornecedor_completo(url: str) -> dict:
         raise ValueError("Preço não localizado na página do fornecedor.")
     except Exception as e:
         raise RuntimeError(str(e))
+# Dentro do loop de resultados da busca:
+saldo_item = int(item.get("available_quantity", 0))
+if saldo_item < 3:
+    continue  # Pula produtos com menos de 3 unidades em estoque!
 
