@@ -69,6 +69,7 @@ async def receber_evento_marketplace(plataforma: str, request: Request, backgrou
 if __name__ == "__main__":
     porta = int(os.environ.get("PORT", 8000))
     uvicorn.run("aplicativo:app", host="0.0.0.0", port=porta)
+scheduler.add_job(rotina_postar_3_reels_dia, "cron", hour="9,14,19", minute=0)
 
 
 
