@@ -238,3 +238,95 @@ async def agente_afiliado_autonomo(termo_ou_link: str, limite: int = 3):
             for item in res.json().get("results", []):
                 produtos_encontrados.append({
 
+# --- FÁBRICA AUTÔNOMA DE 3 REELS POR DIA (NICHOS ESCOLHIDOS) ---
+import criador_reels
+
+NICHOS_REELS = [
+    "utilidades domesticas cozinha organizador",
+    "eletronicos gadgets fone bluetooth smartwatch",
+    "oferta relampago achadinhos casa"
+]
+
+@router.post("/afiliado/gerar-e-postar-reels")
+async def executar_postagem_reels_autonoma(nicho_forcado: str = ""):
+    nicho = nicho_forcado if nicho_forcado else random.choice(NICHOS_REELS)
+    url_busca = f"https://mercadolibre.com{nicho}&sort=sold_quantity_desc&limit=10"
+    res = requests.get(url_busca, timeout=10)
+    if res.status_code != 200:
+        raise HTTPException(status_code=500, detail="Falha ao buscar produtos de alto giro no Mercado Livre.")
+
+    resultados = res.json().get("results", [])
+    escolhido = None
+    for item in resultados:
+        # Evita repetir produto já postado se MongoDB estiver ativo
+        if colecao_produtos is not None:
+            ja_postado = colecao_produtos.find_one({"id_reels_postado": item["id"]})
+            if ja_postado:
+                continue
+        escolhido = item
+        break
+
+    if not escolhido and resultados:
+        escolhido = resultados[0]
+
+    info_detalhada = buscar_dados_publicos_api(escolhido["id"])
+    fotos = info_detalhada.get("fotos") or [escolhido.get("thumbnail", "").replace("-I.jpg", "-O.jpg")]
+    link_afiliado = gerar_link_afiliado_ml(escolhido["permalink"])
+
+    produto_dados = {
+        "id": escolhido["id"],
+        "titulo": escolhido["title"],
+        "preco": float(escolhido["price"]),
+        "fotos": fotos[:3]
+    }
+
+    roteiro = f"Olha esse achado incrível no Mercado Livre! {produto_dados['titulo'][:60]}. Saindo por apenas {produto_dados['preco']:.2f} reais com entrega rápida. Corre e garante o seu no link dos comentários ou na bio!"
+    legenda = f"🔥 ACHADO DO DIA! {produto_dados['titulo']}\n\n💰 Apenas R$ {produto_dados['preco']:.2f}\n✅ Compra garantida no Mercado Livre!\n\n👇 LINK NOS COMENTÁRIOS E NA BIO!\n🔗 {link_afiliado}\n\n#achadinhos #mercadolivre #ofertas #promocao #casa #eletronicos"
+
+    if cliente_ia:
+        try:
+            prompt = f"""Crie um roteiro falado de 12 segundos (máx 35 palavras, sem emojis) e uma legenda para Reels/TikTok vendendo:
+Produto: {produto_dados['titulo']}
+Preço: R$ {produto_dados['preco']:.2f}
+Link: {link_afiliado}
+Responda em JSON: {{"roteiro": "...", "legenda": "..."}}"""
+            ia_res = cliente_ia.messages.create(
+                model="claude-3-5-haiku-latest",
+                max_tokens=400,
+                messages=[{"role": "user", "content": prompt}]
+            )
+            match = re.search(r"\{.*\}", ia_res.content[0].text, re.DOTALL)
+            if match:
+                dados_ia = json.loads(match.group(0))
+                roteiro = dados_ia.get("roteiro", roteiro)
+                legenda = dados_ia.get("legenda", legenda)
+        except Exception:
+            pass
+
+    video_info = await criador_reels.gerar_video_reels(produto_dados, roteiro)
+    if not video_info:
+        raise HTTPException(status_code=500, detail="Erro ao renderizar o vídeo Reels.")
+
+    status_redes = criador_reels.publicar_nas_redes(
+        video_info["url_publica"],
+        video_info["caminho_local"],
+        legenda
+    )
+
+    if colecao_produtos is not None:
+        colecao_produtos.insert_one({
+            "id_reels_postado": escolhido["id"],
+            "titulo": produto_dados["titulo"],
+            "link_afiliado": link_afiliado,
+            "video_url": video_info["url_publica"]
+        })
+
+    return {
+        "status": "reels_gerado",
+        "nicho_usado": nicho,
+        "produto": produto_dados["titulo"],
+        "preco": produto_dados["preco"],
+        "link_afiliado": link_afiliado,
+        "video_pronto_url": video_info["url_publica"],
+        "publicacao_redes": status_redes
+    }
