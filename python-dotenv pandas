@@ -1,0 +1,59 @@
+pip install fastapi uvicorn motor cryptography python-dotenv pandas
+uvicorn server:app --reload
+import httpx
+import time
+
+ML_API = "https://api.mercadolibre.com"
+
+async def obter_token_ml() -> str:
+    doc = await db.ml_tokens.find_one({"_id": "principal"})
+    if doc and doc["expires_at"] > time.time() + 60:
+        return doc["access_token"]
+
+    refresh = doc["refresh_token"] if doc else os.environ["ML_REFRESH_TOKEN"]
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.post(
+            f"{ML_API}/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": os.environ["ML_CLIENT_ID"],
+                "client_secret": os.environ["ML_CLIENT_SECRET"],
+                "refresh_token": refresh,
+            },
+            headers={"accept": "application/json"},
+        )
+    r.raise_for_status()
+    dados = r.json()
+
+    await db.ml_tokens.update_one(
+        {"_id": "principal"},
+        {"$set": {
+            "access_token": dados["access_token"],
+            "refresh_token": dados["refresh_token"],  # o refresh token muda a cada uso
+            "expires_at": time.time() + dados["expires_in"],
+        }},
+        upsert=True,
+    )
+    return dados["access_token"]
+
+
+async def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: bool = False):
+    token = await obter_token_ml()
+
+    corpo = {}
+    if novo_preco and novo_preco > 0:
+        corpo["price"] = novo_preco
+    if pausar:
+        corpo["status"] = "paused"
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        r = await client.put(
+            f"{ML_API}/items/{id_anuncio}",
+            json=corpo,
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    if r.status_code >= 400:
+        raise RuntimeError(f"Mercado Livre recusou a atualizacao de {id_anuncio}: {r.status_code} {r.text}")
+
+    add_log(f"[ML] Anuncio {id_anuncio} atualizado: {corpo}")
