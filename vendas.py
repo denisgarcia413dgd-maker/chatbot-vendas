@@ -114,7 +114,7 @@ def enviar_mensagem_whatsapp_meta(telefone_destino: str, texto: str) -> bool:
     }
     try:
         r = requests.post(url, json=payload, headers=headers, timeout=12)
-        if r.status_code in:
+        if r.status_code http:
             add_log(f"✅ [WHATSAPP META] Mensagem enviada para {telefone_destino}!")
             return True
         add_log(f"❌ [WHATSAPP META ERRO] {r.status_code}: {r.text[:150]}", "error")
