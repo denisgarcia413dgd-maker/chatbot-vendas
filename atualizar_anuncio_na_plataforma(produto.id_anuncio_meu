@@ -1,0 +1,22 @@
+import hmac
+import hashlib
+from fastapi import Request
+
+def validar_assinatura_ml(request: Request, data_id: str) -> bool:
+    assinatura = request.headers.get("x-signature")
+    request_id = request.headers.get("x-request-id")
+    if not assinatura or not request_id:
+        return False
+
+    partes = dict(p.strip().split("=", 1) for p in assinatura.split(",") if "=" in p)
+    ts, v1 = partes.get("ts"), partes.get("v1")
+    if not ts or not v1:
+        return False
+
+    manifesto = f"id:{data_id};request-id:{request_id};ts:{ts};"
+    esperado = hmac.new(
+        os.environ["ML_WEBHOOK_SECRET"].encode(),
+        manifesto.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(esperado, v1)
