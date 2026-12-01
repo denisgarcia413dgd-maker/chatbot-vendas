@@ -1,1 +1,13 @@
 /plugin install render@claude-plugins-official
+# Exported from Render on 2026-12-01T21:34:01Z
+version: "1"
+services:
+- type: web
+  name: chatbot-vendas-13
+  runtime: python
+  repo: https://github.com/denisgarcia413dgd-maker/chatbot-vendas
+  plan: free
+  region: virginia
+  buildCommand: pip install -r requirements.txt
+  startCommand: uvicorn aplicativo:app --host 0.0.0.0 --port $PORT
+  autoDeployTrigger: commit
