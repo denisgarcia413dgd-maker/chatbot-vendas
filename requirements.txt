@@ -16,4 +16,5 @@ moviepy==1.0.3
 Pillow>=10.4.0
 edge-tts>=7.0.0
 render@claude-plugins-official
-
+render ssh
+render ssh srv-abc123
