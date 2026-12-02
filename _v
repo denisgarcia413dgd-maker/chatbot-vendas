@@ -1,0 +1,9 @@
+ssh -v YOUR_SERVICE@ssh.YOUR_REGION.render.com
+[...]
+debug1: identity file /Users/YOUR_NAME/.ssh/id_ed25519 type 3
+debug1: identity file /Users/YOUR_NAME/.ssh/id_ed25519-cert type -1
+[...]
+debug1: Next authentication method: publickey
+debug1: Offering public key: /Users/YOUR_NAME/.ssh/id_ed25519
+[...]
+Permission denied (publickey).
