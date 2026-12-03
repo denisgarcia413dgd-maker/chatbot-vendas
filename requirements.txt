@@ -1,20 +1,15 @@
-fastapi>=0.115.0,<1.0.0
-uvicorn[standard]>=0.30.0,<1.0.0
-pydantic>=2.9.0,<3.0.0
-python-dotenv>=1.0.0
-setuptools>=70.0.0
-requests>=2.31.0
-beautifulsoup4>=4.12.3
-python-multipart>=0.0.9
-motor>=3.6.0
-pymongo>=4.9.0
-httpx>=0.27.0
-anthropic>=0.39.0
-google-genai>=1.2.0
-apscheduler>=3.10.4
+fastapi==0.110.0
+uvicorn==0.29.0
+requests==2.31.0
+beautifulsoup4==4.12.3
+python-multipart==0.0.9
+pydantic==2.6.4
+motor==3.3.2
+pymongo==4.6.2
+httpx==0.27.0
+anthropic
+google-genai
+apscheduler
 moviepy==1.0.3
-Pillow>=10.4.0
-edge-tts>=7.0.0
-render@claude-plugins-official
-render ssh
-render ssh srv-abc123
+Pillow
+edge-tts
