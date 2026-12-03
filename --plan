@@ -1,1 +1,0 @@
-render ssh srv-abc123 --ephemeral --plan standard
