@@ -13,3 +13,4 @@ apscheduler
 moviepy==1.0.3
 Pillow
 edge-tts
+https://www.tiktok.com/@deivao.garcia?_r=1&_t=ZS-9Bw8lnh207W
