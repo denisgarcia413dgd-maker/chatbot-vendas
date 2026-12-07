@@ -3,6 +3,7 @@ import json
 import os
 import collections
 from datetime import datetime, timezone
+from urllib.parse import quote_plus
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, HttpUrl
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -36,6 +37,7 @@ router = api_router
 LOGS_MEMORIA = collections.deque(maxlen=100)
 BOT_RODANDO = False
 
+
 def add_log(msg: str, level: str = "info"):
     LOGS_MEMORIA.appendleft({
         "message": msg,
@@ -43,6 +45,7 @@ def add_log(msg: str, level: str = "info"):
         "created_at": datetime.now(timezone.utc).isoformat()
     })
     print(msg)
+
 
 # --- CÉREBRO IA HÍBRIDO (GEMINI PRIMEIRO, CLAUDE COMO BACKUP) ---
 def pensar_com_ia(prompt: str, max_tokens: int = 400) -> str:
@@ -64,11 +67,12 @@ def pensar_com_ia(prompt: str, max_tokens: int = 400) -> str:
                 max_tokens=max_tokens,
                 messages=[{"role": "user", "content": prompt}]
             )
-            return resp.content.text.strip()
+            return resp.content[0].text.strip()
         except Exception as e:
             add_log(f"⚠️ Erro no backup Claude: {e}", "warning")
 
     return ""
+
 
 # --- MODELOS ---
 class DeliveryAddress(BaseModel):
@@ -80,6 +84,7 @@ class DeliveryAddress(BaseModel):
     recipient_name: str
     cpf: str
 
+
 class OrderWebhookInput(BaseModel):
     resource_id: str
     topic: str
@@ -88,11 +93,13 @@ class OrderWebhookInput(BaseModel):
     quantity: int
     shipping_address: DeliveryAddress
 
+
 class ProdutoMonitorado(BaseModel):
     id_anuncio_meu: str
     link_fornecedor: HttpUrl
     preco_custo_atual: float
     markup: float = 1.6
+
 
 # --- ENVIO OFICIAL VIA WHATSAPP CLOUD API (META) ---
 def enviar_mensagem_whatsapp_meta(telefone_destino: str, texto: str) -> bool:
@@ -100,7 +107,7 @@ def enviar_mensagem_whatsapp_meta(telefone_destino: str, texto: str) -> bool:
         add_log(f"⚠️ [WHATSAPP SIMULAÇÃO] Para {telefone_destino}: {texto[:80]}...", "warning")
         return False
 
-    url = f"https://facebook.com{WHATSAPP_PHONE_ID}/messages"
+    url = f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_ID}/messages"
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
         "Content-Type": "application/json"
@@ -115,21 +122,18 @@ def enviar_mensagem_whatsapp_meta(telefone_destino: str, texto: str) -> bool:
     try:
         r = requests.post(url, json=payload, headers=headers, timeout=12)
         if r.status_code in (200, 201, 204):
-    ...
-# ou:
-if r.status_code == 200:
-    ...
-add_log(f"✅ [WHATSAPP META] Mensagem enviada para {telefone_destino}!")
+            add_log(f"✅ [WHATSAPP META] Mensagem enviada para {telefone_destino}!")
             return True
         add_log(f"❌ [WHATSAPP META ERRO] {r.status_code}: {r.text[:150]}", "error")
     except Exception as e:
         add_log(f"❌ [WHATSAPP META FALHA] {e}", "error")
     return False
 
+
 # --- BUSCA DE OFERTAS COM TRAVA DE SALDO SEGURO ---
 def buscar_oferta_afiliado_para_chat(consulta: str) -> str:
     try:
-        url = f"https://mercadolibre.com{consulta}&sort=sold_quantity_desc&limit=8"
+        url = f"https://api.mercadolibre.com/sites/MLB/search?q={quote_plus(consulta)}&sort=sold_quantity_desc&limit=8"
         r = requests.get(url, timeout=8)
         if r.status_code == 200:
             resultados = r.json().get("results", [])
@@ -137,8 +141,8 @@ def buscar_oferta_afiliado_para_chat(consulta: str) -> str:
             for item in resultados:
                 saldo = int(item.get("available_quantity", 0))
                 if saldo < ESTOQUE_MINIMO_SEGURO:
-                    continue  # Bloqueia produtos com menos de 3 unidades em estoque!
-                link_limpo = item["permalink"].split("?").split("#")
+                    continue
+                link_limpo = item["permalink"].split("?")[0].split("#")[0]
                 link_afiliado = f"{link_limpo}?{ML_AFILIADO_TAG}" if ML_AFILIADO_TAG else link_limpo
                 sugestoes.append(f"- {item['title']} | R$ {item['price']:.2f} ({saldo} em estoque) | Link: {link_afiliado}")
                 if len(sugestoes) >= 2:
@@ -148,13 +152,14 @@ def buscar_oferta_afiliado_para_chat(consulta: str) -> str:
         pass
     return ""
 
+
 # --- AUDITORIA DE FORNECEDOR (PREÇO + SALDO REAL) ---
 def consultar_fornecedor_completo(url: str) -> dict:
     padrao_mlb = re.search(r"MLB-?(\d+)", url, re.IGNORECASE)
     if padrao_mlb:
         id_mlb = f"MLB{padrao_mlb.group(1)}"
         try:
-            r = requests.get(f"https://mercadolibre.com{id_mlb}", timeout=8)
+            r = requests.get(f"https://api.mercadolibre.com/items/{id_mlb}", timeout=8)
             if r.status_code == 200:
                 dados_api = r.json()
                 status = dados_api.get("status", "")
@@ -181,10 +186,10 @@ def consultar_fornecedor_completo(url: str) -> dict:
         if resposta.status_code == 404:
             raise ValueError("Link do fornecedor não existe mais - 404")
 
-        soup = BeautifulSoup(resposta.text, 'html.parser')
+        soup = BeautifulSoup(resposta.text, "html.parser")
         texto_pagina = soup.get_text().lower()
 
-        botao_comprar = soup.find('button', class_=re.compile(r'.*ui-pdp-actions__button.*'))
+        botao_comprar = soup.find("button", class_=re.compile(r".*ui-pdp-actions__button.*"))
         if "anuncio pausado" in texto_pagina or "anúncio pausado" in texto_pagina or not botao_comprar:
             raise ValueError("Estoque zerado ou anúncio pausado no fornecedor.")
 
@@ -196,23 +201,24 @@ def consultar_fornecedor_completo(url: str) -> dict:
         if saldo_html < ESTOQUE_MINIMO_SEGURO:
             raise ValueError(f"Saldo baixo detectado ({saldo_html} un.). Bloqueado por segurança.")
 
-        meta_price = soup.find('meta', {'property': 'item-price'}) or soup.find('meta', {'itemprop': 'price'})
-        if meta_price and meta_price.get('content'):
-            return {"preco": float(meta_price['content']), "saldo": saldo_html, "status": "active"}
+        meta_price = soup.find("meta", {"property": "item-price"}) or soup.find("meta", {"itemprop": "price"})
+        if meta_price and meta_price.get("content"):
+            return {"preco": float(meta_price["content"]), "saldo": saldo_html, "status": "active"}
 
-        script_json = soup.find('script', {'type': 'application/ld+json'})
+        script_json = soup.find("script", {"type": "application/ld+json"})
         if script_json and script_json.string:
             dados = json.loads(script_json.string)
             if isinstance(dados, list):
                 for item in dados:
-                    if item.get('@type') == 'Product' or 'offers' in item:
-                        return {"preco": float(item['offers']['price']), "saldo": saldo_html, "status": "active"}
-            elif dados.get('offers', {}).get('price'):
-                return {"preco": float(dados['offers']['price']), "saldo": saldo_html, "status": "active"}
+                    if item.get("@type") == "Product" or "offers" in item:
+                        return {"preco": float(item["offers"]["price"]), "saldo": saldo_html, "status": "active"}
+            elif dados.get("offers", {}).get("price"):
+                return {"preco": float(dados["offers"]["price"]), "saldo": saldo_html, "status": "active"}
 
         raise ValueError("Preço não localizado na página do fornecedor.")
     except Exception as e:
         raise RuntimeError(str(e))
+
 
 # --- ATUALIZAÇÃO REAL NA API DO MERCADO LIVRE COM MARGEM DE ESTOQUE ---
 def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: bool = False, saldo_fornecedor: int = 5) -> bool:
@@ -224,7 +230,7 @@ def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: 
         add_log(f"⚠️ [SIMULAÇÃO ML] {id_anuncio}: {'PAUSAR' if pausar else f'R$ {novo_preco} ({estoque_seguro_meu} un.)'}", "warning")
         return False
 
-    url_api = f"https://mercadolibre.com{id_anuncio}"
+    url_api = f"https://api.mercadolibre.com/items/{id_anuncio}"
     headers = {"Authorization": f"Bearer {ML_ACCESS_TOKEN}", "Content-Type": "application/json"}
     payload = {"status": "paused", "available_quantity": 0} if pausar else {
         "price": novo_preco,
@@ -243,8 +249,5 @@ def atualizar_anuncio_na_plataforma(id_anuncio: str, novo_preco: float, pausar: 
         add_log(f"❌ [ML API] Erro de conexão em {id_anuncio}: {e}", "error")
     return False
 
-# --- ROTA: VERIFICAR CENÁRIO INDIVIDUAL ---
-@api_router.post("/vendas/verificar-cenario")
-async def verificar_e_vender(produto: ProdutoMonitorado):
 
 
