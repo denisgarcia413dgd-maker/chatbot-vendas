@@ -1,11 +1,11 @@
-{
-  "expo": {
+    "expo": {
     "name": "Robo de Vendas",
     "slug": "robo-de-vendas",
     "version": "1.0.0",
     "orientation": "portrait",
-    "scheme": "robo-de-vendas",
-    "userInterfaceStyle": "light",
+    "scheme": "robo-de-vendas"
+    }
+      "userInterfaceStyle": "light",
     "ios": { "supportsTablet": true },
     "android": {
       "package": "com.denis.robo de vendas"
