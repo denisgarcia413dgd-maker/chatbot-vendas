@@ -4,8 +4,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "robo-de-vendas"
-    }
-      "userInterfaceStyle": "light",
+    "userInterfaceStyle": "light",
     "ios": { "supportsTablet": true },
     "android": {
       "package": "com.denis.robo de vendas"
